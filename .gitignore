@@ -7,22 +7,13 @@ __pycache__/
 # Environment variables
 .env
 *.env
+.env.*
 
 # Data (we DO NOT want to push huge PDFs or the vector DB to GitHub)
 data/pdfs/
 data/extracted/
 data/chroma_db/
 data/bm25_index.pkl
-/chroma/
-
-# Frontend dependencies and build output
-node_modules/
-frontend/dist/
-frontend/.vite/
-
-# Runtime logs
-/logs/
-/audit_logs/
 
 # VS Code / IDE
 .vscode/
@@ -32,3 +23,37 @@ frontend/.vite/
 .venv/
 venv/
 env/
+
+# Logs and Traces
+*.txt
+!requirements.txt
+*.json
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.node.json
+*.xml
+logs/
+audit_logs/
+.pytest_cache/
+
+# Node
+node_modules/
+
+# Temp AI Scripts
+*_tmp.py
+*_tmp*.py
+test_run.py
+test_patch_run.py
+append_obs_yaml.py
+parse_pytest.py
+safe_pytest.py
+update_yaml.py
+
+# Keys
+*.pem
+
+data/uploads/
+data/clean_indices/
+data/polluted_backup/
+

@@ -51,10 +51,22 @@ _CONFIG_FILE = _PROJECT_ROOT / "phase2_config.yaml"
 class LLMSettings(BaseModel):
     """LLM provider and model configuration."""
 
-    provider: str = Field(default="gemini", description="LLM provider: gemini | offline")
-    model_name: str = Field(default="gemma-3-27b-it", description="LLM model identifier")
-    api_key: Optional[str] = Field(default=None, description="Loaded from GOOGLE_API_KEY env var")
-    timeout_seconds: float = Field(default=30.0, gt=0, description="Per-request timeout")
+    provider: str = Field(default="failover", description="LLM provider strategy")
+    model_name: str = Field(default="", description="Legacy model name")
+    primary_provider: str = Field(default="openrouter", description="Primary LLM provider")
+    secondary_provider: str = Field(default="groq", description="Secondary LLM provider")
+    openrouter_model: str = Field(default="google/gemma-3-27b-it:free", description="OpenRouter model")
+    groq_model: str = Field(default="qwen/qwen3.8-27b", description="Groq model")
+    api_key: Optional[str] = Field(default=None, description="Legacy fallback key")
+    openrouter_api_key: Optional[str] = Field(default=None, description="OpenRouter API Key")
+    groq_api_key: Optional[str] = Field(default=None, description="Groq API Key")
+    groq_api_key_2: Optional[str] = Field(default=None, description="Groq API Key 2")
+    local_model: str = Field(default="qwen2.5:3b", description="Local fallback model")
+    local_llm_base_url: str = Field(default="http://ollama:11434/api/chat", description="Local LLM API base URL")
+    provider_cooldown_seconds: float = Field(default=60.0, ge=0.0, description="Seconds to skip a provider after rate limit")
+    failover_enabled: bool = Field(default=True, description="Enable automatic failover")
+    retry_backoff_seconds: float = Field(default=1.0, gt=0, description="Backoff between retries")
+    timeout_seconds: float = Field(default=300.0, gt=0, description="Per-request timeout")
     max_retries: int = Field(default=3, ge=1, le=10, description="Retry count for transient failures")
     temperature: float = Field(default=0.0, ge=0.0, le=2.0, description="LLM temperature")
     max_output_tokens: int = Field(default=1024, gt=0, description="Max response tokens")
@@ -62,7 +74,7 @@ class LLMSettings(BaseModel):
     @field_validator("provider")
     @classmethod
     def validate_provider(cls, v: str) -> str:
-        allowed = {"gemini", "openai", "anthropic", "local", "offline", "openrouter"}
+        allowed = {"gemini", "openai", "anthropic", "local", "offline", "openrouter", "failover", "groq"}
         if v.lower() not in allowed:
             raise ValueError(f"llm.provider must be one of {allowed}, got: {v!r}")
         return v.lower()
@@ -212,7 +224,7 @@ class RetrievalSettings(BaseModel):
             "regulatory":      {"bm25": 0.4, "vector": 0.6, "top_k": 8},
             "comparative":     {"bm25": 0.3, "vector": 0.7, "top_k": 8},
             "risk":            {"bm25": 0.5, "vector": 0.5, "top_k": 8},
-            "multi_document":  {"bm25": 0.4, "vector": 0.6, "top_k": 12},
+            "multi_document":  {"bm25": 0.4, "vector": 0.6, "top_k": 8},
             "general":         {"bm25": 0.5, "vector": 0.5, "top_k": 8},
             "unknown":         {"bm25": 0.5, "vector": 0.5, "top_k": 8},
             "default":         {"bm25": 0.5, "vector": 0.5, "top_k": 8},
@@ -343,7 +355,7 @@ class ReasoningSettings(BaseModel):
     prompt_template_path: str = Field(default="phase2/prompts/reasoning_prompt.txt", description="Path to the system logic abstraction template")
     max_steps: int = Field(default=5, ge=1, le=15, description="Maximum permitted step deductions before halting")
     explanation_format: str = Field(default="structured", description="Target representation format strings")
-    max_chunk_length: int = Field(default=1000, ge=100, le=4000, description="Payload string truncation protections")
+    max_chunk_length: int = Field(default=1000, ge=100, le=9000, description="Payload string truncation protections")
     supported_clause_relationships: List[str] = Field(
         default_factory=lambda: ["supports", "restricts", "qualifies", "overrides", "references", "complements"], 
         description="Permitted relational topology bounds"
@@ -360,9 +372,9 @@ class RiskSettings(BaseModel):
         description="Absolute template bound securing JSON parsing routes explicitly."
     )
     timeout_seconds: float = Field(
-        default=1.0, 
+        default=45.0, 
         ge=0.1, 
-        le=5.0,
+        le=120.0,
         description="Strict latency telemetry mapping preventing excessive execution limits natively."
     )
     supported_risk_categories: List[str] = Field(
@@ -377,7 +389,7 @@ class RiskSettings(BaseModel):
 class ContradictionSettings(BaseModel):
     """Configuration mapping mapping bounds across LLM schema traces securely natively."""
     prompt_template_path: str = Field("phase2/prompts/contradiction_detection_prompt.txt", description="System constraint.")
-    timeout_seconds: float = Field(1.0, ge=0.1, le=5.0, description="Latency boundary.")
+    timeout_seconds: float = Field(45.0, ge=0.1, le=120.0, description="Latency boundary.")
     conflict_thresholds: List[str] = Field(default_factory=list, description="Map mapping CRITICAL conflicts.")
     supported_contradiction_categories: List[str] = Field(default_factory=list, description="Exclusion tracking maps.")
     comparison_rules: List[str] = Field(default_factory=list, description="Policy context boundaries.")
@@ -397,14 +409,14 @@ class OrchestratorSettings(BaseModel):
     )
     max_retries: int = Field(default=1, ge=0)
     retry_delay_ms: float = Field(default=200.0, ge=10.0)
-    agent_timeout_ms: float = Field(default=30000.0, gt=0.0)
-    max_workflow_timeout_ms: float = Field(default=120000.0, gt=0.0)
+    agent_timeout_ms: float = Field(default=300000.0, gt=0.0)
+    max_workflow_timeout_ms: float = Field(default=300000.0, gt=0.0)
 
 class ResponseBuilderSettings(BaseModel):
     """Configuration driving the Response Builder formatting structures mapping fallbacks explicitly."""
     fallback_explanation: str = Field(default="Unable to construct a logically verified explanation.")
     fallback_answer: str = Field(default="Insufficient policy evidence available to answer.")
-    timeout_seconds: float = Field(default=2.0, ge=0.5, le=10.0, description="Latency limit.")
+    timeout_seconds: float = Field(default=300.0, ge=0.5, le=600.0, description="Latency limit.")
     retry_policy: int = Field(default=1, ge=0)
     language_options: List[str] = Field(default_factory=lambda: ["en"])
 
@@ -550,7 +562,16 @@ class Phase2Settings(BaseSettings):
     @model_validator(mode="after")
     def _inject_secrets(self) -> "Phase2Settings":
         """Inject secrets from environment variables — never from YAML."""
-        api_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("PHASE2__LLM__API_KEY")
+        self.llm.openrouter_api_key = os.environ.get("OPENROUTER_API_KEY")
+        self.llm.groq_api_key = os.environ.get("GROQ_API_KEY")
+        self.llm.groq_api_key_2 = os.environ.get("GROQ_API_KEY_2")
+        
+        # Legacy model override removed to allow separated openrouter/groq models
+        
+        if self.llm.provider.lower() == "openrouter" or self.llm.primary_provider.lower() == "openrouter":
+            api_key = os.environ.get("OPENROUTER_API_KEY") or os.environ.get("PHASE2__LLM__API_KEY")
+        else:
+            api_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("PHASE2__LLM__API_KEY")
         if api_key:
             self.llm.api_key = api_key
         return self
@@ -699,11 +720,14 @@ def validate_settings(settings: Phase2Settings) -> None:
 
     # LLM API key is required unless running in offline mode
     resolved_provider = (settings.llm.provider or "").lower()
-    if resolved_provider != "offline" and not settings.llm.api_key:
+    if resolved_provider not in ["offline", "failover"] and not settings.llm.api_key:
         errors.append(
             "GOOGLE_API_KEY is required when llm.provider is not 'offline'. "
             "Set it in your .env file or set PHASE2__LLM__PROVIDER=offline for offline mode."
         )
+    elif resolved_provider == "failover":
+        if not settings.llm.openrouter_api_key and not settings.llm.groq_api_key:
+            errors.append("Failover provider requires at least one API key (OPENROUTER_API_KEY or GROQ_API_KEY)")
 
     # Prompt template must exist on disk
     prompt_path = _PROJECT_ROOT / settings.query_agent.prompt_template_path
@@ -729,7 +753,7 @@ def validate_settings(settings: Phase2Settings) -> None:
         )
 
     # LLM model name must not be empty
-    if not settings.llm.model_name or not settings.llm.model_name.strip():
+    if resolved_provider not in ["failover", "openrouter", "offline"] and (not settings.llm.model_name or not settings.llm.model_name.strip()):
         errors.append(
             "llm.model_name must not be empty. Set it in phase2_config.yaml or via "
             "PHASE2__LLM__MODEL_NAME env var."

@@ -14,10 +14,6 @@ from phase2.observability.interfaces.observability_interface import IObservabili
 
 logger = logging.getLogger(__name__)
 
-# Agents that halt the entire pipeline on failure (core logic).
-# Optional agents (risk, contradiction, response) may fail without stopping execution.
-_CRITICAL_AGENTS = {"QueryUnderstandingAgent", "RetrievalAgent", "VerificationAgent", "ReasoningAgent"}
-
 class AgentOrchestrator(IAgentOrchestrator):
     def __init__(self, 
                  workflow_engine: IWorkflowEngine,
@@ -25,7 +21,8 @@ class AgentOrchestrator(IAgentOrchestrator):
                  context_manager: IContextManager,
                  metrics_collector: IMetricsCollector,
                  agents_map: Dict[str, Any],
-                 observability: IObservabilityFacade | None = None):
+                 observability: IObservabilityFacade | None = None,
+                 workflow_timeout_ms: float = 300000.0):
         """
         The Orchestrator defines exactly zero hardcoded models reliably mapping dynamic bounds centrally smoothly natively safely.
         """
@@ -35,10 +32,11 @@ class AgentOrchestrator(IAgentOrchestrator):
         self._metrics_collector = metrics_collector
         self._agents_map = agents_map
         self._obs: IObservabilityFacade = observability if observability is not None else NullObservabilityFacade()
+        self._workflow_timeout_ms = workflow_timeout_ms
 
-    def orchestrate(self, query: str) -> OrchestrationResult:
+    def orchestrate(self, query: str, conversation_id: str | None = None) -> OrchestrationResult:
         request_id = str(uuid.uuid4())
-        logger.info(f"Orchestration initiated safely securely resolving natively [{request_id}]")
+        logger.info(f"Orchestration initiated safely securely resolving natively [{request_id}] (Conversation: {conversation_id})")
         
         sequence = self._workflow.get_execution_sequence()
         overall_status = ExecutionStatus.SUCCESS
@@ -47,8 +45,19 @@ class AgentOrchestrator(IAgentOrchestrator):
         
         # --- Observability: pipeline start ---
         trace = self._obs.on_pipeline_start(request_id, query)
+        if hasattr(trace, 'set_attribute'):
+            trace.set_attribute("conversation_id", conversation_id or "none")
+            
+        _workflow_start_ms = __import__('time').time() * 1000
         
         for agent_name in sequence:
+            if (__import__('time').time() * 1000 - _workflow_start_ms) > self._workflow_timeout_ms:
+                err_msg = f"Execution bound forcefully terminated securely after {self._workflow_timeout_ms}ms"
+                logger.error(f"Execution bound forcefully terminated securely natively: {err_msg}")
+                errors.append(err_msg)
+                overall_status = ExecutionStatus.FAILURE
+                break
+                
             agent = self._agents_map.get(agent_name)
             if not agent:
                 err_msg = f"Unregistered executing boundary requested securely: {agent_name}"
@@ -74,6 +83,55 @@ class AgentOrchestrator(IAgentOrchestrator):
                 self._metrics_collector.end_agent(agent_name, ExecutionStatus.SUCCESS, 0)
                 _succeeded = True
                 
+                if agent_name == "QueryUnderstandingAgent":
+                    is_amb = False
+                    is_unknown = False
+                    
+                    if hasattr(result, "ambiguity") and result.ambiguity and result.ambiguity.is_ambiguous:
+                        is_amb = True
+                        
+                    if hasattr(result, "intent") and result.intent and hasattr(result.intent, "intent"):
+                        intent_val = getattr(result.intent.intent, "value", str(result.intent.intent))
+                        if intent_val == "unknown":
+                            is_unknown = True
+                    
+                    if is_amb:
+                        logger.info("Query flagged as ambiguous. Bypassing normal generation path.")
+                        from phase2.models.final_response import FinalResponse
+                        from phase2.models.response_metadata import ResponseMetadata
+                        
+                        final_resp = FinalResponse(
+                            direct_answer="Could you please clarify your request? I need more specific details to find the exact insurance information you're looking for.",
+                            explanation="The query was ambiguous or lacked specific context.",
+                            citations=[],
+                            warnings=[],
+                            metadata=ResponseMetadata(request_id=request_id, total_processing_time_ms=0.0, agent_version="1.0")
+                        )
+                        self._context_manager.update_context("ResponseBuilder", final_resp)
+                        break
+                        
+                    if is_unknown:
+                        logger.info("Query intent classified as unknown. Bypassing normal generation path for out-of-domain query.")
+                        from phase2.models.final_response import FinalResponse
+                        from phase2.models.response_metadata import ResponseMetadata
+                        
+                        final_resp = FinalResponse(
+                            direct_answer="I could not find this information in the provided documents.",
+                            explanation="The query falls outside the supported insurance domain.",
+                            citations=[],
+                            warnings=[],
+                            metadata=ResponseMetadata(request_id=request_id, total_processing_time_ms=0.0, agent_version="1.0")
+                        )
+                        self._context_manager.update_context("ResponseBuilder", final_resp)
+                        break
+                
+                if (__import__('time').time() * 1000 - _workflow_start_ms) > self._workflow_timeout_ms:
+                    err_msg = f"Execution bound forcefully terminated securely after {self._workflow_timeout_ms}ms"
+                    logger.error(f"Execution bound forcefully terminated securely natively: {err_msg}")
+                    errors.append(err_msg)
+                    overall_status = ExecutionStatus.FAILURE
+                    break
+                
             except TimeoutException as e:
                 logger.error(f"Execution bound forcefully terminated securely natively: {e}")
                 self._metrics_collector.end_agent(agent_name, ExecutionStatus.TIMEOUT, 0, str(e))
@@ -81,20 +139,14 @@ class AgentOrchestrator(IAgentOrchestrator):
                 overall_status = ExecutionStatus.FAILURE
                 _timed_out = True
                 _err_type = type(e).__name__
-                # Critical agents halt the pipeline; optional agents continue
-                if agent_name in _CRITICAL_AGENTS:
-                    break
+                break
             except Exception as e:
                 logger.error(f"Execution exception gracefully trapped dynamically securely: {e}")
                 self._metrics_collector.end_agent(agent_name, ExecutionStatus.FAILURE, 0, str(e))
                 errors.append(str(e))
                 overall_status = ExecutionStatus.FAILURE
                 _err_type = type(e).__name__
-                # Only break on critical agents — optional agents log and continue
-                if agent_name in _CRITICAL_AGENTS:
-                    break
-                else:
-                    logger.warning(f"Optional agent {agent_name} failed but pipeline will continue.")
+                break
             finally:
                 _duration_ms = __import__('time').time() * 1000 - _agent_start_ms
                 # --- Observability: agent end ---

@@ -1,16 +1,8 @@
-FROM node:18-alpine
-
+FROM node:20-alpine
 WORKDIR /app
-
-# Install dependencies explicitly
-COPY package.json package-lock.json* ./
-RUN npm install
-
-# Copy remaining source code
+COPY package*.json ./
+RUN npm install --legacy-peer-deps
 COPY . .
-
-# Expose the Vite dev server port
-EXPOSE 5173
-
-# Start the Vite development server binding to 0.0.0.0
-CMD ["npm", "run", "dev", "--", "--host"]
+EXPOSE 3000
+ENV HOSTNAME="0.0.0.0"
+CMD ["npm", "run", "dev"]

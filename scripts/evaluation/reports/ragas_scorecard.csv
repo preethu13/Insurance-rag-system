@@ -1,0 +1,2 @@
+user_input,retrieved_contexts,response,reference,context_precision,context_recall,faithfulness,answer_relevancy
+Are pre-existing conditions covered under the standard tier?,[''],I could not find this information in the provided documents.,"Yes, pre-existing conditions are typically covered under the standard tier of health insurance policies as per the shift towards more inclusive coverage, although specific terms and waiting periods may apply depending on the insurer's customized rules.",0.0,1.0,0.0,0.0
